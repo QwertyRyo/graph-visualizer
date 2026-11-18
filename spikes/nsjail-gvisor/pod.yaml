@@ -1,0 +1,27 @@
+# The deciding test: the probe in a GKE Autopilot pod under GKE Sandbox (gVisor).
+# Replace IMAGE with the image pushed in the README's step 3, then:
+#   kubectl apply -f pod.yaml && kubectl logs -f nsjail-probe
+apiVersion: v1
+kind: Pod
+metadata:
+  # a new name per run keeps each run's logs separate in Cloud Logging
+  name: nsjail-probe-4
+spec:
+  runtimeClassName: gvisor
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: us-central1-docker.pkg.dev/test-throwaway-515108/spikes/nsjail-probe:4
+      securityContext:
+        capabilities:
+          # nsjail needs this to create namespaces and mount the jail's filesystem.
+          # If Autopilot refuses the pod because of it, that is itself the answer (see README).
+          add: ["SYS_ADMIN"]
+      resources:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+        limits:
+          cpu: "1"
+          memory: 2Gi

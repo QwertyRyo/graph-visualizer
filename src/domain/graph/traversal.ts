@@ -8,11 +8,13 @@ export const ALGORITHMS = [
   { id: "dijkstra", label: "Dijkstra's algorithm", needsRoot: true, needsUndirected: false, needsNonNegative: true },
 ] as const;
 
-export type AlgorithmId = (typeof ALGORITHMS)[number]["id"];
+export type BuiltinAlgorithmId = (typeof ALGORITHMS)[number]["id"];
+// "custom" is a run whose steps came from the user's own code
+export type AlgorithmId = BuiltinAlgorithmId | "custom";
 
 export const isMst = (id: AlgorithmId) => id === "kruskal" || id === "prim";
 
-export function algorithmError(doc: GraphDoc, id: AlgorithmId): { title: string; message: string } | null {
+export function algorithmError(doc: GraphDoc, id: BuiltinAlgorithmId): { title: string; message: string } | null {
   const algorithm = ALGORITHMS.find((a) => a.id === id)!;
   if (algorithm.needsUndirected && doc.directed) {
     return { title: "Graph is directed", message: `${algorithm.label} needs an undirected graph. Untick Directed, then try again.` };
@@ -46,7 +48,10 @@ export type Step =
   | (Common & { kind: "finish"; time: number; parent: string | null; edge: string | null })
   | (Common & { kind: "visit" })
   | (Common & { kind: "mst-edge"; edge: string; other: string; weight: number; accepted: boolean })
-  | (Common & { kind: "relax"; edge: string; other: string; weight: number; before: number; after: number; improved: boolean });
+  | (Common & { kind: "relax"; edge: string; other: string; weight: number; before: number; after: number; improved: boolean })
+  // custom runs only: a distance set without an edge, and a note from the user's code
+  | (Common & { kind: "distance"; value: number })
+  | (Common & { kind: "log"; text: string });
 
 export type Traversal = { algorithm: AlgorithmId; start: string | null; steps: Step[] };
 
@@ -260,7 +265,7 @@ export function kruskalOrder(t: Traversal): string[] {
   return t.steps.length > 0 && t.steps[0].kind === "mst-edge" ? [t.steps[0].edge, ...t.steps[0].frontier] : [];
 }
 
-export function traverse(doc: GraphDoc, algorithm: AlgorithmId, start = startVertex(doc)): Traversal {
+export function traverse(doc: GraphDoc, algorithm: BuiltinAlgorithmId, start = startVertex(doc)): Traversal {
   if (algorithm === "kruskal") return { algorithm, start: null, steps: kruskal(doc) };
   if (algorithm === "prim") return { algorithm, start, steps: prim(doc, start) };
   if (algorithm === "dijkstra") return { algorithm, start, steps: dijkstra(doc, start) };
@@ -298,9 +303,17 @@ export function stateAt(t: Traversal, position: number): TraversalState {
     step: n > 0 ? t.steps[n - 1] : null,
   };
   const via = new Map<string, string>();
+  const custom = t.algorithm === "custom";
   for (let i = 0; i < n; i++) {
     const step = t.steps[i];
-    if (step.kind === "relax") {
+    if (step.kind === "log") continue;
+    if (step.kind === "distance") {
+      s.distance.set(step.node, step.value);
+    } else if (step.kind === "mst-edge" && custom) {
+      // the user's code marks tree edges directly, without closing their ends
+      if (step.accepted) s.treeEdges.add(step.edge);
+      else s.rejectedEdges.add(step.edge);
+    } else if (step.kind === "relax") {
       if (step.improved) {
         s.distance.set(step.other, step.after);
         s.status.set(step.other, "open");
