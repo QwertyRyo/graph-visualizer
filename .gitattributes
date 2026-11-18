@@ -1,0 +1,8 @@
+# Files that run inside Linux containers keep LF line endings, whatever machine checks them out.
+*.sh text eol=lf
+*.kafel text eol=lf
+*.sql text eol=lf
+**/Dockerfile text eol=lf
+infra/*.yml text eol=lf
+infra/*.env text eol=lf
+services/judge-worker/lib/** text eol=lf

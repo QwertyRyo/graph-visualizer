@@ -1,0 +1,59 @@
+# The judge on one machine: Postgres, judge-api and judge-worker. From the repository root:
+#   docker compose -f infra/docker-compose.yml up --build -d
+#   npm run test:judge
+# Needs Linux with cgroup v2, or Docker Desktop. See services/README.md.
+name: judge
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: judge
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    # only this machine can connect; 55432 avoids clashing with a local Postgres
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      # run once, when the data directory is first created; `down -v` starts over
+      - ../services/db/migrations/001_judge.sql:/docker-entrypoint-initdb.d/001_judge.sql:ro
+      - ./dev-logins.sql:/docker-entrypoint-initdb.d/900_dev_logins.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "judge"]
+      interval: 2s
+      retries: 30
+
+  judge-api:
+    build:
+      context: ..
+      dockerfile: services/judge-api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://judge_api_dev:judge-api-dev@postgres:5432/judge
+      # accepts "Authorization: Dev <uid>" instead of Firebase tokens; refused on Cloud Run
+      JUDGE_DEV_AUTH: insecure-local-only
+      JUDGE_ALLOWED_ORIGINS: http://localhost:5173
+      PORT: "8080"
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  judge-worker:
+    build:
+      context: ..
+      dockerfile: services/judge-worker/Dockerfile
+    # nsjail creates namespaces and a cgroup per job. Acceptable only because the machine running
+    # it runs nothing else in production (a dedicated VM); locally, this is your test machine.
+    privileged: true
+    # reaps any process the jails leave behind
+    init: true
+    environment:
+      DATABASE_URL: postgres://judge_worker_dev:judge-worker-dev@postgres:5432/judge
+      JUDGE_CONCURRENCY: "2"
+    # job directories live in memory and vanish with the container
+    tmpfs:
+      - /var/judge:size=512m,mode=0700
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
