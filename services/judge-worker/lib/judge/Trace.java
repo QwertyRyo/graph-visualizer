@@ -1,7 +1,5 @@
 package judge;
 
-import java.util.Collection;
-
 /**
  * Reports what your algorithm does, so the app can animate it. Each call prints one line like
  * {@code @@ {"e":"visit","v":3}}; anything else you print appears in the app's console.
@@ -17,6 +15,22 @@ public final class Trace {
   /** The vertex is seen for the first time, reached through the edge from → vertex. */
   public static void discover(int vertex, int from) {
     emit(vertexEvent("discover", vertex) + ",\"from\":" + from);
+  }
+
+  /**
+   * The vertex is seen for the first time, reached through the edge from → vertex (from < 0 for a
+   * start vertex), with its distance: for the start of a shortest-path search (0).
+   */
+  public static void discover(int vertex, int from, double distance) {
+    emit(vertexEvent("discover", vertex) + (from >= 0 ? ",\"from\":" + from : "") + ",\"d\":" + number(distance));
+  }
+
+  /**
+   * Tries the edge from → to: distance is the length of the path through it. The app shows whether
+   * that's shorter than to's best so far, and keeps the shorter one.
+   */
+  public static void relax(int from, int to, double distance) {
+    emit(edgeEvent("relax", from, to) + ",\"d\":" + number(distance));
   }
 
   /** The vertex is being processed. */
@@ -52,26 +66,6 @@ public final class Trace {
   /** The vertex's best known distance, reached through the edge from → vertex. */
   public static void setDistance(int vertex, double distance, int from) {
     emit(vertexEvent("dist", vertex) + ",\"d\":" + number(distance) + ",\"from\":" + from);
-  }
-
-  /** The vertices waiting to be processed, front first. */
-  public static void setFrontier(Collection<Integer> vertices) {
-    StringBuilder items = new StringBuilder("[");
-    for (Integer vertex : vertices) {
-      if (items.length() > 1) items.append(',');
-      items.append(vertex.intValue());
-    }
-    emit("\"e\":\"frontier\",\"items\":" + items.append(']'));
-  }
-
-  /** The vertices waiting to be processed, front first. */
-  public static void setFrontier(int... vertices) {
-    StringBuilder items = new StringBuilder("[");
-    for (int position = 0; position < vertices.length; position++) {
-      if (position > 0) items.append(',');
-      items.append(vertices[position]);
-    }
-    emit("\"e\":\"frontier\",\"items\":" + items.append(']'));
   }
 
   /** A note shown next to the current step (up to 200 characters). */

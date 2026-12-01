@@ -6,6 +6,8 @@ WORKDIR /repository
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY src ./src
+# the origins of the app and its sandbox site, shared with src/domain/sandbox
+COPY sandbox/site.ts ./sandbox/site.ts
 COPY services ./services
 RUN node services/build.mjs judge-api
 

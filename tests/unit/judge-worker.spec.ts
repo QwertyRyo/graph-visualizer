@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { JUDGE_LIMITS } from "../../src/domain/sandbox/judge";
+import { JAVA_HEAP_MB, JUDGE_LIMITS } from "../../src/domain/sandbox/judge";
 import { nsjailArguments, TOOLCHAIN_PATHS } from "../../services/judge-worker/src/nsjail";
+import { seccompPolicy } from "../../services/judge-worker/src/seccomp";
 import {
   classifyRun,
   cleanMessage,
@@ -33,7 +34,7 @@ function outcome(changes: Partial<JailOutcome> = {}): JailOutcome {
 
 test.describe("nsjail command line", () => {
   const request = (language: "cpp" | "java", phase: "compile" | "run") =>
-    nsjailArguments({ language, phase, jobDirectory: "/var/judge/job-abc", limits: JUDGE_LIMITS[language][phase], toolchainPaths: TOOLCHAIN_PATHS });
+    nsjailArguments({ language, phase, jobDirectory: "/var/judge/job-abc", limits: JUDGE_LIMITS[language][phase], toolchainPaths: TOOLCHAIN_PATHS, architecture: "x64" });
 
   // the value after each occurrence of a flag
   const valuesOf = (argumentList: string[], flag: string) =>
@@ -51,6 +52,12 @@ test.describe("nsjail command line", () => {
     expect(valuesOf(request("cpp", "run"), "--bindmount_ro")).toContain("/var/judge/job-abc:/job");
   });
 
+  test("a C++ run mounts no toolchain: the program is linked statically", () => {
+    const argumentList = request("cpp", "run");
+    expect(valuesOf(argumentList, "--bindmount_ro")).toEqual(["/dev/zero", "/dev/urandom", "/var/judge/job-abc:/job"]);
+    expect(request("cpp", "compile")).toContain("-static");
+  });
+
   test("the toolchain is read-only and the only other writable things are /dev/null and /tmp", () => {
     const argumentList = request("java", "run");
     for (const path of TOOLCHAIN_PATHS) expect(valuesOf(argumentList, "--bindmount_ro")).toContain(path);
@@ -60,7 +67,7 @@ test.describe("nsjail command line", () => {
 
   test("seccomp, no network, a clean environment and the phase's limits", () => {
     const argumentList = request("java", "run");
-    expect(valuesOf(argumentList, "--seccomp_policy")).toEqual(["/opt/judge/seccomp.kafel"]);
+    expect(valuesOf(argumentList, "--seccomp_string")).toEqual([seccompPolicy("java", "run", "x64")]);
     expect(argumentList).toContain("--iface_no_lo");
     expect(valuesOf(argumentList, "--env")).toEqual(["PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C.UTF-8"]);
     expect(valuesOf(argumentList, "--rlimit_cpu")).toEqual([String(javaRun.cpuSeconds)]);
@@ -78,8 +85,9 @@ test.describe("nsjail command line", () => {
     const argumentList = request("java", "run");
     const command = argumentList.slice(argumentList.indexOf("--") + 1);
     expect(command[0]).toBe("/usr/bin/java");
-    expect(command).toContain("-Xmx256m");
-    expect(command.at(-1)).toBe("Main");
+    expect(command).toContain(`-Xmx${JAVA_HEAP_MB}m`);
+    // the judge's main, which calls the user's Main.traverse
+    expect(command.at(-1)).toBe("judge.Harness");
     expect(request("cpp", "run").slice(-2)).toEqual(["--", "/job/main"]);
   });
 });
@@ -100,14 +108,14 @@ test.describe("verdicts", () => {
   test("a cgroup OOM kill is a memory verdict with the total limit", () => {
     const result = classifyRun("cpp", outcome({ exitCode: 137, oomKills: 1 }), cppRun);
     expect(result.verdict).toBe("memory");
-    expect(result.message).toContain("256 MB of memory in total");
+    expect(result.message).toContain(`${cppRun.memoryMb} MB of memory in total`);
   });
 
   test("a Java OutOfMemoryError is a memory verdict that keeps the stack trace", () => {
     const stderr = 'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n\tat Main.main(Main.java:7)';
     const result = classifyRun("java", outcome({ exitCode: 1, stderr }), javaRun);
     expect(result.verdict).toBe("memory");
-    expect(result.message).toContain("heap limit is 256 MB");
+    expect(result.message).toContain(`heap limit is ${JAVA_HEAP_MB} MB`);
     expect(result.message).toContain("Main.java:7");
   });
 
@@ -119,13 +127,13 @@ test.describe("verdicts", () => {
   });
 
   test("SIGXCPU or a kill near the CPU limit is a CPU timeout", () => {
-    expect(classifyRun("cpp", outcome({ exitCode: 128 + 24, cpuMs: 2001 }), cppRun).message).toContain("2 s of CPU time");
+    expect(classifyRun("cpp", outcome({ exitCode: 128 + 24, cpuMs: cppRun.cpuSeconds * 1000 + 1 }), cppRun).message).toContain(`${cppRun.cpuSeconds} s of CPU time`);
     expect(classifyRun("cpp", outcome({ exitCode: 137, cpuMs: 1990 }), cppRun).verdict).toBe("timeout");
   });
 
   test("nsjail's wall-clock limit, or the worker's backstop, is a wall-clock timeout", () => {
     const sleeping = outcome({ exitCode: 137, cpuMs: 3, wallMs: 5200, jailLog: "[I][...] pid=2 run time >= time limit (5 >= 5)" });
-    expect(classifyRun("cpp", sleeping, cppRun).message).toContain("more than 5 s");
+    expect(classifyRun("cpp", sleeping, cppRun).message).toContain(`more than ${cppRun.wallSeconds} s`);
     expect(classifyRun("cpp", outcome({ exitCode: null, killedByWorker: true, cpuMs: 3 }), cppRun).verdict).toBe("timeout");
   });
 
@@ -186,4 +194,29 @@ test("long messages are cut off with a notice", () => {
   const message = cleanMessage("x".repeat(100_000));
   expect(message.length).toBe(65_536);
   expect(message.endsWith("(cut off)")).toBe(true);
+});
+
+test.describe("seccomp policies", () => {
+  for (const architecture of ["x64", "arm64"] as const) {
+    test(`a C++ run is an allow list: no threads, processes or sockets (${architecture})`, () => {
+      const policy = seccompPolicy("cpp", "run", architecture);
+      expect(policy).toMatch(/USE judge_cpp_run DEFAULT KILL_PROCESS$/);
+      expect(policy).toMatch(/ERRNO\(1\) \{ clone, clone3/);
+      for (const name of ["socket", "connect", "ptrace", "mount", "unshare", "bpf", "io_uring_setup", "execveat"]) {
+        expect(policy, `allows ${name}`).not.toMatch(new RegExp(`\\b${name}\\b`));
+      }
+    });
+  }
+
+  test("names exist only on their own architecture", () => {
+    expect(seccompPolicy("cpp", "run", "arm64")).not.toMatch(/\b(arch_prctl|open|access|fork)\b/);
+    expect(seccompPolicy("cpp", "run", "x64")).toMatch(/\barch_prctl\b/);
+  });
+
+  test("compilers and the JVM get the deny list", () => {
+    for (const policy of [seccompPolicy("cpp", "compile", "x64"), seccompPolicy("java", "compile", "x64"), seccompPolicy("java", "run", "arm64")]) {
+      expect(policy).toMatch(/USE judge_deny DEFAULT ALLOW$/);
+      expect(policy).toMatch(/KILL_PROCESS \{ ptrace,/);
+    }
+  });
 });

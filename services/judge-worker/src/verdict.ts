@@ -44,6 +44,8 @@ const SIGKILL = 9;
 const SIGXCPU = 24;
 const SIGSYS = 31;
 
+const kilobytes = (bytes: number) => `${Math.round(bytes / 1024)} KB`;
+
 const signalOf = (exitCode: number | null) => (exitCode !== null && exitCode > 128 ? exitCode - 128 : null);
 
 // the jail paths mean nothing to the user: "/job/main.cpp:3:5" reads better as "main.cpp:3:5"
@@ -76,6 +78,17 @@ function stoppedForTime(outcome: JailOutcome, limits: PhaseLimits): "cpu" | "wal
   return null;
 }
 
+// the linker's view of a missing or extra function, in terms of what the user wrote
+function harnessHint(compilerOutput: string): string {
+  if (compilerOutput.includes("undefined reference to `traverse")) {
+    return "Define void traverse(const Graph& graph, int start): the judge calls it with your graph.";
+  }
+  if (compilerOutput.includes("multiple definition of `main")) {
+    return "Leave out main(): the judge's own main reads your graph and calls traverse(graph, start).";
+  }
+  return "";
+}
+
 // null when the compile succeeded
 export function describeCompileFailure(outcome: JailOutcome, limits: PhaseLimits): string | null {
   const compilerOutput = [outcome.stderr, outcome.stdout].filter((text) => text.trim() !== "").join("\n");
@@ -87,7 +100,8 @@ export function describeCompileFailure(outcome: JailOutcome, limits: PhaseLimits
   if (timeLimit === "wall") return `Compiling took longer than ${limits.wallSeconds} s, so it was stopped.`;
   if (outcome.outputExceeded) return joinParagraphs("The compiler printed too much, so it was stopped.", compilerOutput);
   if (outcome.exitCode !== 0) {
-    return compilerOutput.trim() !== "" ? cleanMessage(compilerOutput) : `The compiler exited with code ${outcome.exitCode}.`;
+    if (compilerOutput.trim() === "") return `The compiler exited with code ${outcome.exitCode}.`;
+    return joinParagraphs(harnessHint(compilerOutput), compilerOutput);
   }
   return null;
 }
@@ -116,7 +130,7 @@ export function classifyRun(language: JudgeLanguage, outcome: JailOutcome, limit
   });
 
   if (outcome.outputExceeded) {
-    return result("output_limit", `The program printed more than ${MAX_RUN_OUTPUT_BYTES / 1_000_000} MB, so it was stopped.`, stderr);
+    return result("output_limit", `The program printed more than ${kilobytes(MAX_RUN_OUTPUT_BYTES)}, so it was stopped.`, stderr);
   }
   if (outcome.oomKills > 0) {
     return result("memory", `The program used more than ${limits.memoryMb} MB of memory in total, so it was stopped.`, stderr);
@@ -134,7 +148,7 @@ export function classifyRun(language: JudgeLanguage, outcome: JailOutcome, limit
   if (signalOf(outcome.exitCode) === SIGSYS) {
     return result(
       "runtime_error",
-      "The program made a system call that isn't allowed here (for example ptrace, mount or unshare), so it was stopped.",
+      "The program made a system call that isn't allowed here, so it was stopped. Graph programs may read their input, print, use memory and check the time; opening network connections, starting processes and debugging aren't allowed.",
       stderr,
     );
   }

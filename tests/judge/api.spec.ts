@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { RunViewSchema } from "../../src/domain/sandbox/judge";
-import { api, newUser, program, SQUARE, submit, waitForRun } from "./helpers";
+import { REFERENCE_PROGRAMS } from "../unit/referencePrograms";
+import { api, newUser, SQUARE, submit, waitForRun } from "./helpers";
 
 // judge-api over HTTP: sign-in, ownership, validation, idempotency, CORS and the event stream.
 
@@ -14,7 +15,7 @@ test("requests without a sign-in are refused", async () => {
 
 test("a run can be read by its owner only", async () => {
   const owner = newUser();
-  const runId = await submit(owner, "cpp", program("bfs.cpp"));
+  const runId = await submit(owner, "cpp", REFERENCE_PROGRAMS.cpp.bfs);
   expect((await api(`/runs/${runId}`, { uid: owner })).status).toBe(200);
   expect((await api(`/runs/${runId}`, { uid: newUser() })).status).toBe(404);
   expect((await api(`/runs/${runId}/events`, { uid: newUser() })).status).toBe(404);
@@ -22,7 +23,7 @@ test("a run can be read by its owner only", async () => {
 
 test("a repeated idempotency key returns the same run", async () => {
   const uid = newUser();
-  const body = { language: "cpp", source: program("bfs.cpp"), graph: SQUARE, idempotencyKey: randomUUID() };
+  const body = { language: "cpp", source: REFERENCE_PROGRAMS.cpp.bfs, graph: SQUARE, idempotencyKey: randomUUID() };
   const first = await api("/runs", { uid, body });
   const second = await api("/runs", { uid, body });
   expect(first.status).toBe(201);
@@ -43,7 +44,7 @@ test("invalid requests say what's wrong", async () => {
   expect(await errorFor({ ...valid, graph: { nodes: "no" } })).toMatch(/^graph/);
   expect(await errorFor({ ...valid, idempotencyKey: "short" })).toMatch(/^idempotencyKey/);
 
-  const notJson = await fetch(`${process.env.JUDGE_API_URL ?? "http://localhost:8080"}/runs`, {
+  const notJson = await fetch(`${process.env.JUDGE_API_URL ?? "http://localhost:8090"}/runs`, {
     method: "POST",
     headers: { Authorization: `Dev ${uid}`, "Content-Type": "text/plain" },
     body: JSON.stringify(valid),
@@ -63,7 +64,7 @@ test("CORS answers the app's origin and refuses others", async () => {
 
 test("the event stream sends each status change and ends when the run is done", async () => {
   const uid = newUser();
-  const runId = await submit(uid, "cpp", program("bfs.cpp"));
+  const runId = await submit(uid, "cpp", REFERENCE_PROGRAMS.cpp.bfs);
   const response = await api(`/runs/${runId}/events`, { uid });
   expect(response.headers.get("content-type")).toContain("text/event-stream");
   // the server closes the stream once the run is finished

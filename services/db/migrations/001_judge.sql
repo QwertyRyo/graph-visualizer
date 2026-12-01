@@ -106,7 +106,7 @@ CREATE TRIGGER submissions_notify_workers
 
 -- Queues a run. The quota is checked under a per-user advisory lock, so two requests at the same
 -- moment can't both slip under it. A repeated idempotency key returns the first run instead.
--- outcome: created | existing | minute_quota | day_quota | queue_full
+-- outcome: created | existing | busy | minute_quota | day_quota | queue_full
 CREATE FUNCTION judge.create_submission(
   p_uid text, p_language judge.language, p_source text, p_graph jsonb, p_idempotency_key text)
 RETURNS TABLE (outcome text, submission_id uuid)
@@ -125,13 +125,18 @@ BEGIN
     RETURN;
   END IF;
 
+  -- one run at a time per user, so nobody can fill the queue
+  IF EXISTS (SELECT FROM submissions AS s WHERE s.uid = p_uid AND s.status IN ('queued', 'running')) THEN
+    RETURN QUERY SELECT 'busy'::text, NULL::uuid;
+    RETURN;
+  END IF;
   IF (SELECT count(*) FROM submissions AS s
-      WHERE s.uid = p_uid AND s.created_at > now() - interval '1 minute') >= 30 THEN
+      WHERE s.uid = p_uid AND s.created_at > now() - interval '1 minute') >= 10 THEN
     RETURN QUERY SELECT 'minute_quota'::text, NULL::uuid;
     RETURN;
   END IF;
   IF (SELECT count(*) FROM submissions AS s
-      WHERE s.uid = p_uid AND s.created_at > now() - interval '1 day') >= 500 THEN
+      WHERE s.uid = p_uid AND s.created_at > now() - interval '1 day') >= 150 THEN
     RETURN QUERY SELECT 'day_quota'::text, NULL::uuid;
     RETURN;
   END IF;

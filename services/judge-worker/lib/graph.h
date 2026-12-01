@@ -1,14 +1,14 @@
 // graph.h: the graph-visualizer judge's helper for C++.
 //
-// Read the graph, run your algorithm, and call trace:: functions so the app can animate it:
+// Write traverse(); the judge reads the graph you drew and calls it (see harness.cpp). Call
+// trace:: functions so the app can animate what your algorithm does:
 //
 //   #include "graph.h"
 //   using namespace judge;
 //
-//   int main() {
-//     Graph graph = read_graph();
-//     trace::visit(graph.root);
-//     for (const Edge& edge : graph.neighbors(graph.root)) trace::discover(edge.to, graph.root);
+//   void traverse(const Graph& graph, int start) {
+//     trace::visit(start);
+//     for (const Edge& edge : graph.neighbors(start)) trace::discover(edge.to, start);
 //   }
 //
 // Vertices are numbered 0 to n - 1 in label order; graph.labels[v] is the label the app shows.
@@ -20,9 +20,11 @@
 #include <charconv>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <queue>
 #include <stack>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace judge {
@@ -114,15 +116,6 @@ inline void append_string(std::string& out, const std::string& text) {
   out += '"';
 }
 
-inline void append_vertices(std::string& out, const std::vector<int>& vertices) {
-  out += '[';
-  for (std::size_t position = 0; position < vertices.size(); ++position) {
-    if (position > 0) out += ',';
-    out += std::to_string(vertices[position]);
-  }
-  out += ']';
-}
-
 // one event per line, flushed so the events before a crash or a timeout still arrive
 inline void emit(const std::string& body) {
   std::cout << "@@ {" << body << "}\n" << std::flush;
@@ -138,10 +131,23 @@ inline std::string edge_event(const char* kind, int from, int to) {
 
 }  // namespace detail
 
-// vertex is seen for the first time, reached from `from` (-1 for a start vertex)
-inline void discover(int vertex, int from = -1) {
+// vertex is seen for the first time, reached from `from` (-1 for a start vertex); give a distance
+// for the start of a shortest-path search (0)
+inline void discover(int vertex, int from = -1, double distance = std::numeric_limits<double>::quiet_NaN()) {
   std::string body = detail::vertex_event("discover", vertex);
   if (from >= 0) body += ",\"from\":" + std::to_string(from);
+  if (!std::isnan(distance)) {
+    body += ",\"d\":";
+    detail::append_number(body, distance);
+  }
+  detail::emit(body);
+}
+
+// tries the edge from → to: distance is the length of the path through it; the app shows whether
+// that's shorter than to's best so far, and keeps the shorter one
+inline void relax(int from, int to, double distance) {
+  std::string body = detail::edge_event("relax", from, to) + ",\"d\":";
+  detail::append_number(body, distance);
   detail::emit(body);
 }
 
@@ -167,30 +173,6 @@ inline void set_distance(int vertex, double distance, int from = -1) {
   detail::append_number(body, distance);
   if (from >= 0) body += ",\"from\":" + std::to_string(from);
   detail::emit(body);
-}
-
-// the vertices waiting to be processed, front first (a queue, a stack, a priority queue's contents)
-inline void set_frontier(const std::vector<int>& vertices) {
-  std::string body = "\"e\":\"frontier\",\"items\":";
-  detail::append_vertices(body, vertices);
-  detail::emit(body);
-}
-
-template <typename Container>
-inline void set_frontier(const Container& vertices) {
-  set_frontier(std::vector<int>(vertices.begin(), vertices.end()));
-}
-
-inline void set_frontier(std::queue<int> vertices) {
-  std::vector<int> items;
-  for (; !vertices.empty(); vertices.pop()) items.push_back(vertices.front());
-  set_frontier(items);
-}
-
-inline void set_frontier(std::stack<int> vertices) {
-  std::vector<int> items;
-  for (; !vertices.empty(); vertices.pop()) items.push_back(vertices.top());
-  set_frontier(items);
 }
 
 // a note shown next to the current step (up to 200 characters)

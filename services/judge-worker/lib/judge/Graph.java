@@ -18,10 +18,10 @@ import java.util.StringTokenizer;
  * import judge.Trace;
  *
  * public class Main {
- *   public static void main(String[] arguments) throws Exception {
- *     Graph graph = Graph.read();
- *     Trace.visit(graph.root);
- *     for (Graph.Edge edge : graph.neighbors(graph.root)) Trace.discover(edge.to, graph.root);
+ *   // the judge reads the graph you drew and calls this (see Harness)
+ *   static void traverse(Graph graph, int start) {
+ *     Trace.visit(start);
+ *     for (Graph.Edge edge : graph.neighbors(start)) Trace.discover(edge.to, start);
  *   }
  * }
  * </pre>

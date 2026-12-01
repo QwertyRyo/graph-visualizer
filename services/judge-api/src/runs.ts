@@ -5,7 +5,7 @@ import type { JudgeLanguage, RunStatus, RunView, Verdict } from "../../../src/do
 // judge-api's only ways into the database: two SECURITY DEFINER functions. Its role has no
 // table privileges, and get_submission only returns the caller's own runs.
 
-export type CreateOutcome = "created" | "existing" | "minute_quota" | "day_quota" | "queue_full";
+export type CreateOutcome = "created" | "existing" | "busy" | "minute_quota" | "day_quota" | "queue_full";
 
 export async function createSubmission(
   pool: Pool,

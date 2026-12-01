@@ -32,7 +32,8 @@ services:
       JUDGE_DEV_AUTH: insecure-local-only
       JUDGE_ALLOWED_ORIGINS: http://localhost:5173
       PORT: "8080"
-    ports: ["127.0.0.1:8080:8080"]
+    # 8090 on this machine: the Firestore emulator has 8080
+    ports: ["127.0.0.1:8090:8080"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,9 +51,9 @@ services:
     environment:
       DATABASE_URL: postgres://judge_worker_dev:judge-worker-dev@postgres:5432/judge
       JUDGE_CONCURRENCY: "2"
-    # job directories live in memory and vanish with the container
-    tmpfs:
-      - /var/judge:size=512m,mode=0700
+    # /var/judge holds each job's files in memory. The entrypoint mounts it as an exec tmpfs:
+    # Docker's own tmpfs is always noexec, but the run phase execs the compiled /job/main, so
+    # noexec would deny every C++ run. (Compose has no way to pass `exec` to a tmpfs.)
     depends_on:
       postgres:
         condition: service_healthy

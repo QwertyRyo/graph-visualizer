@@ -1,5 +1,13 @@
 {
   "projects": {
     "default": "graph-visualizer-197db"
+  },
+  "targets": {
+    "graph-visualizer-197db": {
+      "hosting": {
+        "app": ["graph-visualizer-197db"],
+        "sandbox": ["graph-visualizer-197db-sandbox"]
+      }
+    }
   }
 }

@@ -38,7 +38,8 @@ export function forgetInEditor(graphId: string): void {
   if (draft?.graphId === graphId) writeDraft({ ...draft, graphId: null, dirty: false });
 }
 
-function saveDraft(): void {
+// writes the graph draft now, e.g. before running code that might crash the tab
+export function saveDraft(): void {
   const { title, doc, graphId, dirty } = useEditorStore.getState();
   writeDraft({ title, doc, graphId, dirty });
 }

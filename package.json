@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --config vite.sandbox.config.ts",
     "lint": "eslint .",
     "emulators": "firebase emulators:start --project demo-graph-visualizer --only auth,firestore",
     "preview": "vite preview",
@@ -16,7 +16,9 @@
     "build:services": "node services/build.mjs",
     "judge:up": "docker compose -f infra/docker-compose.yml up --build -d",
     "judge:down": "docker compose -f infra/docker-compose.yml down -v",
-    "test:judge": "node --env-file=infra/judge-test.env node_modules/@playwright/test/cli.js test --project=judge --workers=2"
+    "test:judge": "node --env-file=infra/judge-test.env node_modules/@playwright/test/cli.js test --project=judge --workers=2",
+    "build:sandbox": "vite build --config vite.sandbox.config.ts",
+    "dev:sandbox": "vite --config vite.sandbox.config.ts"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",

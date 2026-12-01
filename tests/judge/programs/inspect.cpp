@@ -48,7 +48,6 @@ static int exists(const char* path) {
 int main() {
   std::printf("uid=%d\n", static_cast<int>(getuid()));
   std::printf("gid=%d\n", static_cast<int>(getgid()));
-  std::printf("no_new_privs=%d\n", prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
   __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3, 0};
   __user_cap_data_struct capabilities[2]{};
   syscall(SYS_capget, &header, capabilities);

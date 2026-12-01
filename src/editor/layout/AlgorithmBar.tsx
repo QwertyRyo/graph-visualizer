@@ -1,6 +1,6 @@
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import type { AutoAnimationPlugin } from "@formkit/auto-animate";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { ALGORITHMS, edgeWeight, isMst, stateAt, type Step, type Traversal } from "../../domain/graph/traversal";
 import { RUN_CLOSED } from "../canvas/cyStyle";
 import { useEditorStore } from "../store";
@@ -11,8 +11,39 @@ const STEP_MS = 800;
 const STACK_MS = 280;
 const SLIDE_PX = 28;
 
+// a custom run's step in words: the user's code says what happened, not why
+function describeCustom(step: Step | null, label: (id: string | null) => string): string {
+  const dist = (d: number) => (d === Infinity ? "∞" : String(d));
+  if (!step) return "Your program's steps are ready. Press play or step forward.";
+  switch (step.kind) {
+    case "discover": {
+      const at = step.distance === undefined ? "" : `: \n distance ${dist(step.distance)}`;
+      return step.parent ? `Discover ${label(step.node)} from ${label(step.parent)}${at}` : `Start at ${label(step.node)}${at}`;
+    }
+    case "visit":
+      return `Visit ${label(step.node)}`;
+    case "finish":
+      return step.parent ? `Finish ${label(step.node)}: \n return to ${label(step.parent)}` : `Finish ${label(step.node)}`;
+    case "back-edge":
+      return `Back edge ${label(step.node)} → ${label(step.ancestor)}`;
+    case "mst-edge":
+      return `${step.accepted ? "Take" : "Skip"} ${label(step.node)}–${label(step.other)} (weight ${step.weight})`;
+    case "relax": {
+      const edge = `${label(step.node)}→${label(step.other)} (weight ${step.weight})`;
+      return step.improved
+        ? `Relax ${edge}: \n ${dist(step.before)} → ${dist(step.after)}, a shorter path through ${label(step.node)}`
+        : `Relax ${edge}: \n ${dist(step.after)} is no shorter than ${dist(step.before)}, keep it`;
+    }
+    case "distance":
+      return `Distance of ${label(step.node)}: ${dist(step.value)}`;
+    case "log":
+      return step.text;
+  }
+}
+
 // what the step just taken did, in words
 function describe(step: Step | null, t: Traversal, label: (id: string | null) => string): string {
+  if (t.algorithm === "custom") return describeCustom(step, label);
   if (!step && t.algorithm === "kruskal") return "Edges are sorted by weight, cheapest first. Press play or step forward.";
   if (!step) return `Ready to start at ${label(t.start)}. Press play or step forward.`;
   const bfs = t.algorithm === "bfs";
@@ -59,6 +90,10 @@ function describe(step: Step | null, t: Traversal, label: (id: string | null) =>
         ? `Take ${edge}: \n It joins two separate trees, so add it`
         : `Skip ${edge}: \n ${label(step.node)} and ${label(step.other)} are already connected, it would make a cycle`;
     }
+    // only custom runs have these
+    case "distance":
+    case "log":
+      return "";
   }
 }
 
@@ -113,6 +148,12 @@ export function AlgorithmBar() {
   const position = run?.position ?? 0;
   const state = useMemo(() => (traversal ? stateAt(traversal, position) : null), [traversal, position]);
   const [stackList] = useAutoAnimate<HTMLOListElement>(stackMotion);
+  const columnBox = useRef<HTMLDivElement>(null);
+
+  // a long visit order keeps its latest vertex in view
+  useEffect(() => {
+    columnBox.current?.querySelector("[data-latest]")?.scrollIntoView({ block: "nearest" });
+  }, [position]);
 
   useEffect(() => {
     if (!playing) return;
@@ -133,11 +174,27 @@ export function AlgorithmBar() {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
   const edgeById = new Map(doc.edges.map((e) => [e.id, e]));
   const label = (id: string | null) => (id ? (byId.get(id)?.label ?? "?") : "?");
-  const name = ALGORITHMS.find((a) => a.id === traversal.algorithm)?.label;
+  const custom = traversal.algorithm === "custom";
+  // edges wait in the frontier of a spanning tree, built in or the user's
+  const edgeFrontier = mst;
+  // a custom run gets the legend of the built-in its steps resemble
+  const has = (kind: Step["kind"]) => traversal.steps.some((step) => step.kind === kind);
+  const legend = custom
+    ? has("mst-edge") ? "tree" : has("relax") ? "paths" : has("back-edge") ? "back" : null
+    : mst ? "tree" : traversal.algorithm === "dijkstra" ? "paths" : traversal.algorithm === "dfs" ? "back" : null;
+  const name = custom ? "Custom code" : ALGORITHMS.find((a) => a.id === traversal.algorithm)?.label;
   const dijkstra = traversal.algorithm === "dijkstra";
-  const column = mst || dijkstra ? state.frontier : [...state.frontier].reverse();
-  const nextUp = bfs || mst || dijkstra ? state.frontier[0] : state.frontier[state.frontier.length - 1];
-  const panel = dijkstra
+  // a custom run lists the vertices in the order they got their markers, the latest highlighted;
+  // a built-in shows its queue, stack or candidates
+  const column = custom ? state.order : mst || dijkstra ? state.frontier : [...state.frontier].reverse();
+  const nextUp = custom
+    ? state.order[state.order.length - 1]
+    : bfs || mst || dijkstra
+      ? state.frontier[0]
+      : state.frontier[state.frontier.length - 1];
+  const panel = custom
+    ? { title: "Visit order", aria: "Vertices in the order they were reached", next: "latest" }
+    : dijkstra
     ? { title: "Priority queue", aria: "Vertices waiting, closest first", next: "min" }
     : traversal.algorithm === "kruskal"
     ? { title: "Edges left", aria: "Edges still to check, next first", next: "next" }
@@ -148,9 +205,11 @@ export function AlgorithmBar() {
       : { title: "Stack", aria: "Stack, top to bottom", next: "top" };
   // a vertex chip shows its color, an edge chip its ends and weight
   const chip = (id: string) => {
-    const e = mst ? edgeById.get(id) : undefined;
+    const e = edgeFrontier ? edgeById.get(id) : undefined;
     if (e) return { color: null, text: `${label(e.source)}–${label(e.target)}`, weight: edgeWeight(doc, e.weight) };
-    return { color: byId.get(id)?.color, text: label(id), weight: dijkstra ? (state.distance.get(id) ?? null) : null };
+    const distance = state.distance.get(id);
+    const shown = dijkstra || (custom && distance !== undefined) ? (distance ?? null) : null;
+    return { color: byId.get(id)?.color, text: label(id), weight: shown === Infinity ? "∞" : shown };
   };
   // stepping by hand pauses playback
   const go = (to: number) => {
@@ -164,7 +223,8 @@ export function AlgorithmBar() {
   };
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-8 flex flex-wrap items-end justify-center gap-3 px-3">
+    // centred in the space the code drawer (--code-drawer, set by EditorPage) and the zoom controls leave
+    <div className="pointer-events-none absolute right-[calc(var(--code-drawer,0px)+8rem)] bottom-8 left-0 flex flex-wrap items-end justify-center gap-3 px-3">
       <div className={`pointer-events-auto flex items-center gap-2.5 p-1.5 pr-4 ${floatingCard}`}>
         <button
           type="button"
@@ -225,12 +285,12 @@ export function AlgorithmBar() {
             <p aria-live="polite" className="mt-2 text-sm whitespace-pre-line">
               {describe(state.step, traversal, label)}
             </p>
-            {traversal.algorithm === "dfs" && (
+            {legend === "back" && (
               <span className="mt-auto flex items-center gap-1 text-xs text-slate-500">
                 <span className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: RUN_CLOSED }} /> back edge
               </span>
             )}
-            {dijkstra && (
+            {legend === "paths" && (
               <span className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-4 border-t-4" style={{ borderColor: "#94a3b8" }} /> shortest paths so far
@@ -238,7 +298,7 @@ export function AlgorithmBar() {
                 <span>dark outline: distance final</span>
               </span>
             )}
-            {mst && (
+            {legend === "tree" && (
               <span className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-4 border-t-4" style={{ borderColor: "#94a3b8" }} /> in the tree
@@ -253,28 +313,32 @@ export function AlgorithmBar() {
 
           <div className="flex w-32 shrink-0 flex-col border-l border-slate-200">
             <h3 className="pl-3 font-mono text-xs font-semibold tracking-wide text-slate-500 uppercase">{panel.title}</h3>
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-1 pr-1" style={{ paddingLeft: SLIDE_PX }}>
+            <div ref={columnBox} className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-1 pr-1" style={{ paddingLeft: SLIDE_PX }}>
               <ol
                 ref={stackList}
                 aria-label={panel.aria}
-                className="flex shrink-0 grow flex-col justify-end gap-1"
+                className={`flex shrink-0 grow flex-col gap-1 ${custom ? "justify-start" : "justify-end"}`}
               >
-                {column.length === 0 && <li className="py-0.5 text-center text-xs text-slate-400">empty</li>}
-                {column.map((id) => {
+                {column.length === 0 && <li className="py-0.5 text-center text-xs text-slate-400">{custom ? "none yet" : "empty"}</li>}
+                {column.map((id, index) => {
                   const c = chip(id);
                   return (
                     <li
                       key={id}
+                      data-latest={custom && id === nextUp ? "" : undefined}
+                      title={custom && id === nextUp ? "The latest vertex reached" : undefined}
                       className={`flex h-6 shrink-0 items-center gap-1.5 border px-1.5 font-mono text-xs ${
                         id === nextUp ? "border-accent bg-accent-soft" : "border-slate-200 bg-white"
                       }`}
                     >
+                      {custom && <span className="w-4 shrink-0 text-right text-slate-400 tabular-nums">{index + 1}</span>}
                       {c.color !== null && (
                         <span className="h-2 w-2 shrink-0 rounded-full border border-slate-400" style={{ background: c.color }} />
                       )}
                       <span className="truncate">{c.text}</span>
                       {c.weight !== null && <span className="text-slate-400">{c.weight}</span>}
-                      {id === nextUp && <span className="ml-auto font-sans text-[10px] text-accent-strong">{panel.next}</span>}
+                      {/* in the narrow visit order the highlight alone marks the latest vertex */}
+                      {id === nextUp && !custom && <span className="ml-auto font-sans text-[10px] text-accent-strong">{panel.next}</span>}
                     </li>
                   );
                 })}

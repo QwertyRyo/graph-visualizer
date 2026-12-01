@@ -11,6 +11,7 @@ import { FILTERS, filterApplies } from "../../domain/graph/filters";
 import { PRESETS } from "../../domain/graph/presets";
 import { algorithmError, ALGORITHMS } from "../../domain/graph/traversal";
 import { insertPreset } from "../presets";
+import { openCodePanel } from "../sandbox/codeRunner";
 import { MENU_DATA_VIEWS, type DataViewId } from "../data/dataViews";
 import { exportGraph, GraphSONImportError, readGraphFile, type ExportFormat } from "../persistence/graphFile";
 import { GraphMLImportError } from "../persistence/graphml";
@@ -36,6 +37,9 @@ function Button(props: { title?: string; label?: string; disabled?: boolean; onC
     </button>
   );
 }
+
+// the built-in algorithms, then your own code
+const ALGORITHM_ITEMS = [...ALGORITHMS, { id: "custom", label: "Custom code…" }] as const;
 
 // a curved arrow pointing back, mirrored for redo
 function HistoryIcon({ redo = false }: { redo?: boolean }) {
@@ -171,12 +175,13 @@ export function TopBar({ dataView, onDataView }: Props) {
       <Menu
         label="Algorithms"
         align="left"
-        items={ALGORITHMS}
+        items={ALGORITHM_ITEMS}
         selected={algorithm}
         disabled={algorithmsHint !== undefined}
         title={algorithmsHint}
         buttonClassName={`${floatingButton} ${algorithm ? "bg-accent-soft text-accent-strong" : ""}`}
         onSelect={(id) => {
+          if (id === "custom") return openCodePanel();
           const error = algorithmError(useEditorStore.getState().doc, id);
           if (error) return showAlert(error.title, error.message);
           startRun(id);
