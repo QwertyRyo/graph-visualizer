@@ -17,6 +17,8 @@ WORKDIR /repository
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY src ./src
+# the origins of the app and its sandbox site, shared with src/domain/sandbox
+COPY sandbox/site.ts ./sandbox/site.ts
 COPY services ./services
 RUN node services/build.mjs judge-worker
 
@@ -33,12 +35,12 @@ COPY --from=nsjail /nsjail/nsjail /usr/local/bin/nsjail
 COPY services/judge-worker/lib /opt/judge/lib
 RUN cd /opt/judge/lib \
     && mkdir classes \
-    && javac -encoding UTF-8 -d classes judge/Graph.java judge/Trace.java \
+    && javac -encoding UTF-8 -d classes judge/Graph.java judge/Trace.java judge/Harness.java \
     && jar --create --file graph.jar -C classes . \
     && rm -rf classes \
     && chmod -R a+rX /opt/judge/lib
 
-COPY services/judge-worker/seccomp.kafel services/judge-worker/in-cgroup.sh services/judge-worker/entrypoint.sh /opt/judge/
+COPY services/judge-worker/in-cgroup.sh services/judge-worker/entrypoint.sh /opt/judge/
 COPY --from=bundle /repository/services/judge-worker/dist/index.cjs /opt/judge/worker.cjs
 # shell scripts may arrive with Windows line endings
 RUN sed -i 's/\r$//' /opt/judge/in-cgroup.sh /opt/judge/entrypoint.sh \

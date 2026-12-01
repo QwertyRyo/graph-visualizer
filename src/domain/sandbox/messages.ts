@@ -3,19 +3,11 @@ import { MAX_OUTPUT_CHARS } from "./protocol";
 
 // The app and the sandbox live on different sites, so the browser keeps the sandbox away
 // from the app's login and storage. These are the only origins each side talks to.
-export const SANDBOX_ORIGINS = {
-  development: "http://localhost:5174",
-  production: "https://graph-visualizer-197db-sandbox.web.app",
-} as const;
+export { APP_ORIGINS, SANDBOX_ORIGINS } from "../../../sandbox/site";
 
-export const APP_ORIGINS = {
-  development: ["http://localhost:5173"],
-  production: ["https://graph-visualizer-197db.web.app", "https://graph-visualizer-197db.firebaseapp.com"],
-} as const;
-
-export const MAX_SOURCE_CHARS = 64_000;
+export const MAX_SOURCE_CHARS = 16_000;
 export const MAX_INPUT_CHARS = 1_000_000;
-export const DEFAULT_TIME_LIMIT_MS = 5_000;
+export const DEFAULT_TIME_LIMIT_MS = 2_000;
 // how long the first run may wait for Python to download and start
 export const RUNTIME_LOAD_TIMEOUT_MS = 90_000;
 // lines are sent to the app in batches of this size
@@ -37,8 +29,18 @@ export type RunRequest = z.infer<typeof RunRequestSchema>;
 export const OUTCOMES = ["ok", "error", "timeout", "output_limit", "crashed"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
+// The handshake, over window.postMessage:
+//   1. the app loads the sandbox with a one-time token in the URL fragment
+//   2. sandbox → app  {type: "ready", token}            (target "*": an opaque frame has no origin to name)
+//   3. app → sandbox  {type: "connect"} + a MessagePort  (only if the sender is the iframe and the token matches)
+// Everything after that goes over the port, which belongs to the document that received it: a page
+// the iframe navigated to later can neither send on it nor receive from it.
+export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{21,64}$/;
+export const ReadyMessageSchema = z.object({ type: z.literal("ready"), token: z.string().regex(TOKEN_PATTERN) });
+export const ConnectMessageSchema = z.object({ type: z.literal("connect") });
+
+// sandbox → app, over the port
 export const SandboxMessageSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ready") }),
   z.object({ type: z.literal("phase"), runId: z.string(), phase: z.enum(["loading", "running"]) }),
   z.object({
     type: z.literal("output"),

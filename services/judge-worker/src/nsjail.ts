@@ -1,4 +1,5 @@
 import { JAVA_HEAP_MB, type JudgeLanguage, type PhaseLimits } from "../../../src/domain/sandbox/judge";
+import { seccompPolicy, type Architecture } from "./seccomp";
 
 // How each compile and each run is jailed. No Node imports here, so unit tests can check the
 // exact command line on any machine.
@@ -9,8 +10,7 @@ export const WORKER_PATHS = {
   nsjail: "/usr/local/bin/nsjail",
   // joins a cgroup, then becomes nsjail, so the jail is limited from its first instruction
   inCgroup: "/opt/judge/in-cgroup.sh",
-  seccompPolicy: "/opt/judge/seccomp.kafel",
-  // graph.h, the judge package for Java (graph.jar)
+  // graph.h and harness.cpp, the judge package for Java (graph.jar)
   helperLibraries: "/opt/judge/lib",
 } as const;
 
@@ -54,7 +54,9 @@ export function jailedCommand(language: JudgeLanguage, phase: Phase): string[] {
   const graphJar = `${WORKER_PATHS.helperLibraries}/graph.jar`;
   if (language === "cpp") {
     return phase === "compile"
-      ? ["/usr/bin/g++", "-std=gnu++20", "-O2", "-pipe", `-I${WORKER_PATHS.helperLibraries}`, "-o", "/job/main", "/job/main.cpp"]
+      ? // static, so the run jail needs no libraries: it holds nothing but the program
+        // with the judge's own main (harness.cpp), which reads the graph and calls traverse()
+        ["/usr/bin/g++", "-std=gnu++20", "-O2", "-pipe", "-static", `-I${WORKER_PATHS.helperLibraries}`, "-o", "/job/main", "/job/main.cpp", `${WORKER_PATHS.helperLibraries}/harness.cpp`]
       : ["/job/main"];
   }
   return phase === "compile"
@@ -72,7 +74,8 @@ export function jailedCommand(language: JudgeLanguage, phase: Phase): string[] {
         "/job/classes",
         "/job/Main.java",
       ]
-    : ["/usr/bin/java", ...JAVA_RUN_FLAGS, "-cp", `/job/classes:${graphJar}`, "Main"];
+    : // judge.Harness reads the graph and calls Main.traverse()
+      ["/usr/bin/java", ...JAVA_RUN_FLAGS, "-cp", `/job/classes:${graphJar}`, "judge.Harness"];
 }
 
 export type JailRequest = {
@@ -82,10 +85,14 @@ export type JailRequest = {
   jobDirectory: string;
   limits: PhaseLimits;
   toolchainPaths: readonly string[];
+  architecture: Architecture;
 };
 
+// a C++ program is statically linked and needs nothing from the image; everything else does
+export const needsToolchain = (language: JudgeLanguage, phase: Phase) => !(language === "cpp" && phase === "run");
+
 // nsjail's own limits; memory and process count are the cgroup's job (see jail.ts)
-export function nsjailArguments({ language, phase, jobDirectory, limits, toolchainPaths }: JailRequest): string[] {
+export function nsjailArguments({ language, phase, jobDirectory, limits, toolchainPaths, architecture }: JailRequest): string[] {
   const compiling = phase === "compile";
   const argumentList = [
     "--mode", "o",
@@ -105,12 +112,12 @@ export function nsjailArguments({ language, phase, jobDirectory, limits, toolcha
     "--rlimit_stack", String(STACK_MEGABYTES),
     // an empty network namespace; leave even loopback down
     "--iface_no_lo",
-    "--seccomp_policy", WORKER_PATHS.seccompPolicy,
+    "--seccomp_string", seccompPolicy(language, phase, architecture),
     // nsjail clears the environment; these are the only variables the program gets
     "--env", "PATH=/usr/bin:/bin",
     "--env", "HOME=/tmp",
     "--env", "LANG=C.UTF-8",
-    ...toolchainPaths.flatMap((path) => ["--bindmount_ro", path]),
+    ...(needsToolchain(language, phase) ? toolchainPaths : []).flatMap((path) => ["--bindmount_ro", path]),
     "--bindmount", "/dev/null",
     "--bindmount_ro", "/dev/zero",
     "--bindmount_ro", "/dev/urandom",

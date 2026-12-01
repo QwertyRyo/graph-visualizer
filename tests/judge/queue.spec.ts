@@ -139,6 +139,7 @@ test("fencing uses the claim's token, so reusing the worker id doesn't help a st
 });
 
 test("a forged token changes nothing", async () => {
+  await queueJob();
   const claimed = (await claim(worker))!;
   const forged = { id: claimed.id, lease_token: randomUUID() };
   expect(await complete(worker, forged)).toBe(false);
@@ -207,14 +208,42 @@ test("a repeated idempotency key returns the first run instead of queuing anothe
   expect(rows[0].count).toBe("1");
 });
 
-test("the 31st run in a minute is refused", async () => {
-  for (let run = 0; run < 30; run++) expect((await createSubmission(api, "busy-user")).outcome).toBe("created");
-  expect(await createSubmission(api, "busy-user")).toEqual({ outcome: "minute_quota", submission_id: null });
+// what a worker would do, without one: every run of the user's is over
+const finishRuns = (uid: string) =>
+  owner.query("UPDATE judge.submissions SET status = 'done', lease_token = NULL, lease_until = NULL, finished_at = now() WHERE uid = $1", [uid]);
+
+test("a user's second run waits until the first is over", async () => {
+  expect((await createSubmission(api, "eager-user")).outcome).toBe("created");
+  expect(await createSubmission(api, "eager-user")).toEqual({ outcome: "busy", submission_id: null });
+  await owner.query("UPDATE judge.submissions SET status = 'running', lease_token = gen_random_uuid(), lease_until = now() + interval '30 seconds' WHERE uid = 'eager-user'");
+  expect((await createSubmission(api, "eager-user")).outcome).toBe("busy");
+  await finishRuns("eager-user");
+  expect((await createSubmission(api, "eager-user")).outcome).toBe("created");
   // other users are unaffected
   expect((await createSubmission(api, "someone-else")).outcome).toBe("created");
 });
 
-test("simultaneous requests can't slip past the quota together", async () => {
+test("the 11th run in a minute is refused", async () => {
+  for (let run = 0; run < 10; run++) {
+    expect((await createSubmission(api, "busy-user")).outcome).toBe("created");
+    await finishRuns("busy-user");
+  }
+  expect(await createSubmission(api, "busy-user")).toEqual({ outcome: "minute_quota", submission_id: null });
+  expect((await createSubmission(api, "someone-else")).outcome).toBe("created");
+});
+
+test("the 151st run in a day is refused", async () => {
+  // 150 finished runs from earlier today, so only the daily limit applies
+  await owner.query(
+    "INSERT INTO judge.submissions (uid, language, source, source_sha256, graph, vertex_count, edge_count, idempotency_key, status, created_at, finished_at) " +
+      "SELECT 'daily-user', 'cpp', 'int main() {}', sha256(''), $1, 0, 0, 'daily-key-' || lpad(n::text, 4, '0'), 'done', now() - interval '2 hours', now() - interval '2 hours' " +
+      "FROM generate_series(1, 150) AS n",
+    [EMPTY_GRAPH],
+  );
+  expect(await createSubmission(api, "daily-user")).toEqual({ outcome: "day_quota", submission_id: null });
+});
+
+test("simultaneous requests can't slip past the limits together", async () => {
   const clients = await Promise.all(Array.from({ length: 10 }, () => connectAs("judge_api")));
   try {
     const outcomes = (
@@ -226,8 +255,9 @@ test("simultaneous requests can't slip past the quota together", async () => {
         }),
       )
     ).flat();
-    expect(outcomes.filter((outcome) => outcome === "created")).toHaveLength(30);
-    expect(outcomes.filter((outcome) => outcome === "minute_quota")).toHaveLength(10);
+    // 40 requests at once: the advisory lock lets exactly one through
+    expect(outcomes.filter((outcome) => outcome === "created")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome === "busy")).toHaveLength(39);
   } finally {
     await Promise.all(clients.map((client) => client.end()));
   }

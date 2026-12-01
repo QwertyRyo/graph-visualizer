@@ -10,11 +10,11 @@ import { edgeWeight, type Step, type Traversal } from "../graph/traversal";
 
 export const EVENT_PREFIX = "@@ ";
 export const MAX_STEPS = 20_000;
-export const MAX_OUTPUT_CHARS = 1_000_000;
+// a DFS of the densest allowed graph (100 vertices, every edge) traces in about 300 KB
+export const MAX_OUTPUT_CHARS = 512_000;
 export const MAX_LOG_LENGTH = 200;
 export const MAX_CONSOLE_LINES = 1_000;
 export const MAX_CONSOLE_LINE_LENGTH = 500;
-const MAX_FRONTIER_ITEMS = 10_000;
 
 export function vertexOrder(doc: GraphDoc): GraphNode[] {
   return [...doc.nodes].sort((first, second) => compareLabels(first.label, second.label));
@@ -44,24 +44,25 @@ export function serializeGraph(doc: GraphDoc): string {
 }
 
 const Vertex = z.number().int().nonnegative();
-const OptionalFrontier = z.array(Vertex).max(MAX_FRONTIER_ITEMS).optional();
-const EdgeEnds = { u: Vertex, v: Vertex, frontier: OptionalFrontier };
+const EdgeEnds = { u: Vertex, v: Vertex };
 
 const EventSchema = z.discriminatedUnion("e", [
-  z.object({ e: z.literal("discover"), v: Vertex, from: Vertex.nullable().optional(), frontier: OptionalFrontier }),
-  z.object({ e: z.literal("visit"), v: Vertex, frontier: OptionalFrontier }),
-  z.object({ e: z.literal("finish"), v: Vertex, frontier: OptionalFrontier }),
+  // d: the start's distance, for shortest paths
+  z.object({ e: z.literal("discover"), v: Vertex, from: Vertex.nullable().optional(), d: z.number().nullable().optional() }),
+  z.object({ e: z.literal("visit"), v: Vertex }),
+  z.object({ e: z.literal("finish"), v: Vertex }),
   z.object({ e: z.literal("back"), ...EdgeEnds }),
   z.object({ e: z.literal("tree"), ...EdgeEnds }),
   z.object({ e: z.literal("reject"), ...EdgeEnds }),
   // a null distance means infinity, since JSON has no Infinity
-  z.object({ e: z.literal("dist"), v: Vertex, d: z.number().nullable(), from: Vertex.nullable().optional(), frontier: OptionalFrontier }),
-  z.object({ e: z.literal("frontier"), items: z.array(Vertex).max(MAX_FRONTIER_ITEMS) }),
-  z.object({ e: z.literal("log"), text: z.string(), frontier: OptionalFrontier }),
+  z.object({ e: z.literal("dist"), v: Vertex, d: z.number().nullable(), from: Vertex.nullable().optional() }),
+  // relaxing u → v with candidate distance d: shorter or not, the parser works out from earlier steps
+  z.object({ e: z.literal("relax"), u: Vertex, v: Vertex, d: z.number().nullable() }),
+  z.object({ e: z.literal("log"), text: z.string() }),
 ]);
 
 type Event = z.infer<typeof EventSchema>;
-const EVENT_KINDS = new Set(["discover", "visit", "finish", "back", "tree", "reject", "dist", "frontier", "log"]);
+const EVENT_KINDS = new Set(["discover", "visit", "finish", "back", "tree", "reject", "dist", "relax", "log"]);
 
 export type ParsedOutput = {
   steps: Step[];
@@ -90,7 +91,8 @@ export function parseOutput(lines: readonly string[], doc: GraphDoc): ParsedOutp
   const steps: Step[] = [];
   const consoleLines: string[] = [];
   const distances = new Map<string, number>();
-  let frontier: string[] = [];
+  // how each vertex was discovered, so finishing it can say where the search returns to
+  const discoveredVia = new Map<string, { parent: string | null; edge: string | null }>();
   let clock = 0;
   let outputChars = 0;
   let consoleTruncated = false;
@@ -108,21 +110,29 @@ export function parseOutput(lines: readonly string[], doc: GraphDoc): ParsedOutp
     const arrow = doc.directed ? "→" : "–";
     throw new EventError(`there's no edge ${vertices[from]?.label ?? from}${arrow}${vertices[to]?.label ?? to}`);
   };
-  const common = (node: string) => ({ node, low: [], frontier });
+  // custom runs show the order vertices are reached, not a queue: no frontier
+  const common = (node: string) => ({ node, low: [], frontier: [] });
 
   function toStep(event: Event): Step | null {
-    if ("frontier" in event && event.frontier) frontier = event.frontier.map(vertexId);
     switch (event.e) {
       case "discover": {
         const node = vertexId(event.v);
         const parent = event.from ?? null;
         const edge = parent === null ? null : edgeBetween(parent, event.v).id;
-        return { ...common(node), kind: "discover", parent: parent === null ? null : vertexId(parent), edge, time: ++clock };
+        const step: Step = { ...common(node), kind: "discover", parent: parent === null ? null : vertexId(parent), edge, time: ++clock };
+        discoveredVia.set(node, { parent: step.parent, edge });
+        if (event.d === undefined) return step;
+        const distance = event.d ?? Infinity;
+        distances.set(node, distance);
+        return { ...step, distance };
       }
       case "visit":
         return { ...common(vertexId(event.v)), kind: "visit" };
-      case "finish":
-        return { ...common(vertexId(event.v)), kind: "finish", parent: null, edge: null, time: ++clock };
+      case "finish": {
+        const node = vertexId(event.v);
+        const via = discoveredVia.get(node) ?? { parent: null, edge: null };
+        return { ...common(node), kind: "finish", ...via, time: ++clock };
+      }
       case "back":
         return { ...common(vertexId(event.u)), kind: "back-edge", ancestor: vertexId(event.v), edge: edgeBetween(event.u, event.v).id };
       case "tree":
@@ -155,12 +165,14 @@ export function parseOutput(lines: readonly string[], doc: GraphDoc): ParsedOutp
           improved: true,
         };
       }
-      case "frontier": {
-        // describes the state after the step just taken
-        frontier = event.items.map(vertexId);
-        const last = steps[steps.length - 1];
-        if (last) steps[steps.length - 1] = { ...last, frontier };
-        return null;
+      case "relax": {
+        const node = vertexId(event.v);
+        const edge = edgeBetween(event.u, event.v);
+        const before = distances.get(node) ?? Infinity;
+        const after = event.d ?? Infinity;
+        const improved = after < before;
+        if (improved) distances.set(node, after);
+        return { ...common(vertexId(event.u)), kind: "relax", other: node, edge: edge.id, weight: edgeWeight(doc, edge.weight), before, after, improved };
       }
       case "log":
         return { ...common(steps[steps.length - 1]?.node ?? ""), kind: "log", text: event.text.slice(0, MAX_LOG_LENGTH) };

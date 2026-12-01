@@ -1,9 +1,12 @@
+import { spawnSync } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { Client, Pool } from "pg";
 import { executeJob, InfrastructureError } from "./execute";
+import { JUDGE_LANGUAGES } from "../../../src/domain/sandbox/judge";
 import { TOOLCHAIN_PATHS, WORKER_PATHS } from "./nsjail";
+import { currentArchitecture, seccompPolicy, type Architecture } from "./seccomp";
 import { claimJob, completeJob, deleteExpiredSubmissions, extendLease, type ClaimedJob } from "./queue";
 
 // judge-worker: LISTEN jobs → claim_job → nsjail compile → nsjail run → complete_job.
@@ -62,7 +65,10 @@ function waitForWork(milliseconds: number): Promise<void> {
 
 let stopping = false;
 
-async function handleJob(pool: Pool, job: ClaimedJob, toolchainPaths: readonly string[]) {
+// what every jail on this machine shares
+type Machine = { toolchainPaths: readonly string[]; architecture: Architecture };
+
+async function handleJob(pool: Pool, job: ClaimedJob, machine: Machine) {
   const leaseLost = new AbortController();
   const renewal = setInterval(() => {
     extendLease(pool, job)
@@ -77,7 +83,7 @@ async function handleJob(pool: Pool, job: ClaimedJob, toolchainPaths: readonly s
     const result = await executeJob(job, {
       workDirectory: config.workDirectory,
       cgroupParent: config.cgroupParent,
-      toolchainPaths,
+      ...machine,
       signal: leaseLost.signal,
     });
     if (leaseLost.signal.aborted) {
@@ -105,7 +111,7 @@ async function handleJob(pool: Pool, job: ClaimedJob, toolchainPaths: readonly s
   }
 }
 
-async function runSlot(pool: Pool, toolchainPaths: readonly string[]) {
+async function runSlot(pool: Pool, machine: Machine) {
   while (!stopping) {
     let job: ClaimedJob | null;
     try {
@@ -119,7 +125,7 @@ async function runSlot(pool: Pool, toolchainPaths: readonly string[]) {
       await waitForWork(POLL_MILLISECONDS);
       continue;
     }
-    await handleJob(pool, job, toolchainPaths);
+    await handleJob(pool, job, machine);
   }
 }
 
@@ -128,16 +134,35 @@ async function runSlot(pool: Pool, toolchainPaths: readonly string[]) {
 async function checkSetup() {
   await access(WORKER_PATHS.nsjail, constants.X_OK);
   await access(WORKER_PATHS.inCgroup, constants.X_OK);
-  await access(WORKER_PATHS.seccompPolicy, constants.R_OK);
   await access(config.workDirectory, constants.W_OK);
   // entrypoint.sh creates it and hands the controllers down to it
   await access(`${config.cgroupParent}/cgroup.subtree_control`, constants.R_OK);
   if (!Number.isInteger(config.concurrency) || config.concurrency < 1) throw new Error("JUDGE_CONCURRENCY must be a positive integer");
 }
 
+// Kafel compiles a policy only when a jail starts, and knows only this machine's system call
+// names: compile every policy now, so a bad one stops the worker instead of failing every job
+function checkPolicies(architecture: Architecture) {
+  for (const language of JUDGE_LANGUAGES) {
+    for (const phase of ["compile", "run"] as const) {
+      const check = spawnSync(WORKER_PATHS.nsjail, ["--mode", "o", "--disable_proc", "--seccomp_string", seccompPolicy(language, phase, architecture), "--", "/nonexistent"], {
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      const output = `${check.stdout}${check.stderr}`;
+      if (output.includes("Couldn't prepare sandboxing policy")) {
+        const reason = output.split("\n").find((line) => line.includes("Could not compile policy")) ?? output;
+        throw new Error(`the ${language} ${phase} seccomp policy doesn't compile on ${architecture}: ${reason}`);
+      }
+    }
+  }
+}
+
 async function main() {
   await checkSetup();
-  const toolchainPaths = TOOLCHAIN_PATHS.filter((path) => existsSync(path));
+  const architecture = currentArchitecture(process.arch);
+  checkPolicies(architecture);
+  const machine: Machine = { toolchainPaths: TOOLCHAIN_PATHS.filter((path) => existsSync(path)), architecture };
 
   const pool = new Pool({ connectionString: config.databaseUrl, max: config.concurrency + 2 });
   pool.on("error", (error) => log("database_pool_error", { error: errorText(error) }));
@@ -158,8 +183,8 @@ async function main() {
       .catch((error) => log("retention_failed", { error: errorText(error) }));
   }, RETENTION_MILLISECONDS);
 
-  log("started", { concurrency: config.concurrency, toolchainPaths });
-  const slots = Array.from({ length: config.concurrency }, () => runSlot(pool, toolchainPaths));
+  log("started", { concurrency: config.concurrency, ...machine });
+  const slots = Array.from({ length: config.concurrency }, () => runSlot(pool, machine));
 
   const shutDown = (signalName: string) => {
     if (stopping) return;

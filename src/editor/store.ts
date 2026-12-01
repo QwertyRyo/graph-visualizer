@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { FilterId } from "../domain/graph/filters";
 import { emptyGraph, type GraphDoc } from "../domain/graph/schema";
-import { algorithmError, traverse, type AlgorithmId, type Traversal } from "../domain/graph/traversal";
+import { algorithmError, traverse, type BuiltinAlgorithmId, type Step, type Traversal } from "../domain/graph/traversal";
+import { customTraversal } from "../domain/sandbox/protocol";
 
 export type Tool = "select" | "node" | "edge";
 export type Selection = { nodes: string[]; edges: string[] };
@@ -38,7 +39,9 @@ type EditorState = {
   markSaved: (graphId: string, saved: { doc: GraphDoc; title: string }) => void;
   toggleFilter: (id: FilterId) => void;
   clearFilters: () => void;
-  startRun: (algorithm: AlgorithmId) => void;
+  startRun: (algorithm: BuiltinAlgorithmId) => void;
+  // steps from the user's own code (the code panel)
+  startCustomRun: (steps: Step[]) => void;
   setRunPosition: (position: number) => void;
   setPlaying: (playing: boolean) => void;
   endRun: () => void;
@@ -178,6 +181,8 @@ export const useEditorStore = create<EditorState>()((set) => ({
       if (s.filters.length > 0 || s.doc.nodes.length === 0 || algorithmError(s.doc, algorithm)) return s;
       return { run: { traversal: traverse(s.doc, algorithm), position: 0, playing: false }, selection: noSelection() };
     }),
+  startCustomRun: (steps) =>
+    set((s) => (s.filters.length > 0 ? s : { run: { traversal: customTraversal(steps), position: 0, playing: false }, selection: noSelection() })),
   // reaching the last step pauses
   setRunPosition: (position) =>
     set((s) => {

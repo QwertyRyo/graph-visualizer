@@ -24,7 +24,7 @@ export function ZoomControls({ zoom, min, max, onZoom }: Props) {
   const above = STEPS.find((s) => s > zoom * 1.01 && s <= max);
 
   return (
-    <div data-floating="bottom" className="absolute right-3 bottom-8 z-20">
+    <div data-floating="bottom" className="absolute right-[calc(var(--code-drawer,0px)+0.75rem)] bottom-8 z-20">
       <div
         id="zoom-reset-hint"
         role="tooltip"

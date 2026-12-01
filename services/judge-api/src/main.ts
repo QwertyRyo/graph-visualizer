@@ -91,10 +91,12 @@ async function createRun(request: IncomingMessage, response: ServerResponse, use
       return sendJson(response, 201, { id });
     case "existing":
       return sendJson(response, 200, { id });
+    case "busy":
+      throw new HttpError(429, "Your last run hasn't finished yet. Wait for it, then run again.", { "Retry-After": "5" });
     case "minute_quota":
-      throw new HttpError(429, "That's 30 runs in the last minute. Wait a moment, then run again.", { "Retry-After": "60" });
+      throw new HttpError(429, "That's 10 runs in the last minute. Wait a moment, then run again.", { "Retry-After": "60" });
     case "day_quota":
-      throw new HttpError(429, "That's 500 runs today, the daily limit. Try again tomorrow.", { "Retry-After": "3600" });
+      throw new HttpError(429, "That's 150 runs today, the daily limit. Try again tomorrow.", { "Retry-After": "3600" });
     case "queue_full":
       throw new HttpError(503, "The judge is busy. Try again in a minute.", { "Retry-After": "30" });
   }

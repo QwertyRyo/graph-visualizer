@@ -1,4 +1,4 @@
-// forks until the process limit stops it, then reports how many children it got
+// forks until it can't, then reports how many children it got: none, since C++ runs can't fork
 #include <cstdio>
 #include <unistd.h>
 

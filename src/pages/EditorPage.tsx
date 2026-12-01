@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { emptyGraph } from "../domain/graph/schema";
 import { DataView } from "../editor/data/DataView";
 import { DATA_VIEWS, type DataViewId } from "../editor/data/dataViews";
@@ -6,6 +6,8 @@ import { loadDraft, startDraftAutosave } from "../editor/persistence/draft";
 import { GraphCanvas } from "../editor/canvas/GraphCanvas";
 import { AlgorithmBar } from "../editor/layout/AlgorithmBar";
 import { NodePopup } from "../editor/layout/NodePopup";
+import { CODE_DRAWER_SPACE, useCodePanel } from "../editor/sandbox/codeRunner";
+import { CodeDrawer } from "../editor/sandbox/SandboxPanel";
 import { Sidebar } from "../editor/layout/Sidebar";
 import { useEditorStore } from "../editor/store";
 import { TopBar } from "../editor/layout/TopBar";
@@ -27,9 +29,11 @@ export function EditorPage() {
   const dataView = chosenView === "schedule" && !running ? null : chosenView;
 
   const viewLabel = DATA_VIEWS.find((v) => v.id === dataView)?.label;
+  const codeOpen = useCodePanel((s) => s.open);
 
   return (
-    <div className="relative h-full overflow-hidden">
+    // the playback bar and zoom controls keep clear of the code drawer
+    <div className="relative h-full overflow-hidden" style={{ "--code-drawer": CODE_DRAWER_SPACE[codeOpen ? "open" : "closed"] } as CSSProperties}>
       <div className="absolute inset-0">
         <GraphCanvas />
       </div>
@@ -46,19 +50,24 @@ export function EditorPage() {
               <NodePopup />
             </div>
           </div>
-          {dataView && (
-            <aside
-              data-floating="right"
-              className={`pointer-events-auto mb-12 flex max-h-[calc(100%-3rem)] w-96 flex-col overflow-hidden ${floatingCard}`}
-            >
-              <WindowBar title={viewLabel ?? "Data"}>
-                <WindowClose label="Close data panel" onClick={() => setDataView(null)} />
-              </WindowBar>
-              <div className="min-h-0 flex-1 overflow-auto p-2">
-                <DataView view={dataView} />
-              </div>
-            </aside>
-          )}
+          <div data-floating="right" className="flex h-full min-h-0 items-start gap-3">
+            {dataView && (
+              <aside
+                // while a run plays, leave room for the playback bar along the bottom
+                className={`pointer-events-auto flex min-h-0 w-96 max-w-full flex-col overflow-hidden ${
+                  running ? "max-h-[calc(100%-16rem)]" : "max-h-[calc(100%-3rem)]"
+                } ${floatingCard}`}
+              >
+                <WindowBar title={viewLabel ?? "Data"}>
+                  <WindowClose label="Close data panel" onClick={() => setDataView(null)} />
+                </WindowBar>
+                <div className="min-h-0 flex-1 overflow-auto p-2">
+                  <DataView view={dataView} />
+                </div>
+              </aside>
+            )}
+            <CodeDrawer />
+          </div>
         </div>
       </div>
       <AlgorithmBar />

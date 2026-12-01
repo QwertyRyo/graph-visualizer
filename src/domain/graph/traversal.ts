@@ -43,7 +43,8 @@ type Common = {
 };
 
 export type Step =
-  | (Common & { kind: "discover"; time: number; parent: string | null; edge: string | null })
+  // distance: custom runs only, a start vertex's distance (shortest paths)
+  | (Common & { kind: "discover"; time: number; parent: string | null; edge: string | null; distance?: number })
   | (Common & { kind: "back-edge"; ancestor: string; edge: string })
   | (Common & { kind: "finish"; time: number; parent: string | null; edge: string | null })
   | (Common & { kind: "visit" })
@@ -283,6 +284,8 @@ export type TraversalState = {
   rejectedEdges: Set<string>;
   previous: Map<string, string>;
   frontier: string[];
+  // vertices in the order they first got a marker (open or closed): what a custom run lists
+  order: string[];
   step: Step | null;
 };
 
@@ -300,7 +303,12 @@ export function stateAt(t: Traversal, position: number): TraversalState {
     rejectedEdges: new Set(),
     previous: new Map(),
     frontier: n > 0 ? t.steps[n - 1].frontier : t.algorithm === "kruskal" ? kruskalOrder(t) : [],
+    order: [],
     step: n > 0 ? t.steps[n - 1] : null,
+  };
+  const mark = (node: string, status: "open" | "closed") => {
+    if (!s.status.has(node)) s.order.push(node);
+    s.status.set(node, status);
   };
   const via = new Map<string, string>();
   const custom = t.algorithm === "custom";
@@ -309,24 +317,20 @@ export function stateAt(t: Traversal, position: number): TraversalState {
     if (step.kind === "log") continue;
     if (step.kind === "distance") {
       s.distance.set(step.node, step.value);
-    } else if (step.kind === "mst-edge" && custom) {
-      // the user's code marks tree edges directly, without closing their ends
-      if (step.accepted) s.treeEdges.add(step.edge);
-      else s.rejectedEdges.add(step.edge);
     } else if (step.kind === "relax") {
       if (step.improved) {
         s.distance.set(step.other, step.after);
-        s.status.set(step.other, "open");
+        mark(step.other, "open");
         s.previous.set(step.other, step.node);
         via.set(step.other, step.edge);
       }
     } else if (step.kind === "discover" && t.algorithm === "dijkstra") {
-      s.status.set(step.node, "open");
+      mark(step.node, "open");
       s.distance.set(step.node, 0);
     } else if (step.kind === "discover" && t.algorithm === "prim") {
-      s.status.set(step.node, "closed");
+      mark(step.node, "closed");
     } else if (step.kind === "discover") {
-      s.status.set(step.node, "open");
+      mark(step.node, "open");
       s.discovery.set(step.node, step.time);
       if (t.algorithm === "dfs") s.low.set(step.node, step.time);
       if (t.algorithm === "bfs") {
@@ -334,21 +338,25 @@ export function stateAt(t: Traversal, position: number): TraversalState {
         s.distance.set(step.node, d);
       }
       if (step.edge) s.treeEdges.add(step.edge);
+      if (custom && step.distance !== undefined) s.distance.set(step.node, step.distance);
     } else if (step.kind === "back-edge") {
       s.backEdges.add(step.edge);
     } else if (step.kind === "mst-edge") {
       if (step.accepted) {
         s.treeEdges.add(step.edge);
-        s.status.set(step.node, "closed").set(step.other, "closed");
+        mark(step.node, "closed");
+        mark(step.other, "closed");
       } else {
         s.rejectedEdges.add(step.edge);
       }
     } else {
-      s.status.set(step.node, "closed");
+      mark(step.node, "closed");
       if (step.kind === "finish") s.finish.set(step.node, step.time);
     }
     for (const c of step.low) s.low.set(c.node, c.value);
   }
+  // the shortest paths so far: each vertex's latest improving edge
   if (t.algorithm === "dijkstra") s.treeEdges = new Set(via.values());
+  else if (custom) for (const edge of via.values()) s.treeEdges.add(edge);
   return s;
 }

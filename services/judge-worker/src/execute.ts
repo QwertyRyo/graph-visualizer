@@ -5,6 +5,7 @@ import { JUDGE_LIMITS, MAX_MESSAGE_CHARS, MAX_RUN_OUTPUT_BYTES, type RunResult }
 import { serializeGraph } from "../../../src/domain/sandbox/protocol";
 import { runInJail } from "./jail";
 import { SOURCE_FILE } from "./nsjail";
+import type { Architecture } from "./seccomp";
 import type { ClaimedJob } from "./queue";
 import { classifyRun, describeCompileFailure, jailSetupFailure, type JailOutcome } from "./verdict";
 
@@ -17,6 +18,7 @@ export type ExecuteOptions = {
   workDirectory: string;
   cgroupParent: string;
   toolchainPaths: readonly string[];
+  architecture: Architecture;
   // aborted when the worker loses the job's lease or shuts down
   signal: AbortSignal;
 };
@@ -48,6 +50,7 @@ export async function executeJob(job: ClaimedJob, options: ExecuteOptions): Prom
       jobDirectory,
       cgroupParent: options.cgroupParent,
       toolchainPaths: options.toolchainPaths,
+      architecture: options.architecture,
       signal: options.signal,
     };
 

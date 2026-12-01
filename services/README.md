@@ -15,7 +15,8 @@ App ──POST /runs──▶ judge-api ──create_submission()──▶ Postg
 | `db/migrations/001_judge.sql` | The queue (`submissions`), `results`, the roles, and the only functions the services may call |
 | `judge-api/` | HTTP and SSE front end (Cloud Run in production) |
 | `judge-worker/` | Claims jobs, jails each compile and each run with nsjail, and sets the verdict |
-| `judge-worker/seccomp.kafel` | Kernel calls that kill a jailed program |
+| `judge-worker/src/seccomp.ts` | The seccomp policies: an allow list for C++ runs, a deny list for compilers and the JVM |
+| `judge-worker/lib/harness.cpp`, `lib/judge/Harness.java` | The judge's own `main`: reads the graph and calls the user's `traverse(graph, start)` |
 | `judge-worker/lib/` | What user code builds against: `graph.h`, and the Java package `judge` |
 | `build.mjs` | Bundles each service, together with the shared code in `src/domain/sandbox/`, into one file |
 | `../infra/docker-compose.yml` | The whole judge on one machine |
@@ -39,18 +40,18 @@ npm run judge:down    # stops everything and deletes the database
 ```
 
 The first `judge:up` takes several minutes, because nsjail is compiled from source. The judge
-listens on `http://localhost:8080` and Postgres on `localhost:55432` (user and password `postgres`),
+listens on `http://localhost:8090` and Postgres on `localhost:55432` (user and password `postgres`),
 both reachable from this machine only.
 
 To send a run by hand (`Dev alice` stands in for a Firebase sign-in, locally only):
 
 ```sh
-curl -s localhost:8080/runs -H "Authorization: Dev alice" -H "Content-Type: application/json" -d '{
+curl -s localhost:8090/runs -H "Authorization: Dev alice" -H "Content-Type: application/json" -d '{
   "language": "cpp", "idempotencyKey": "my-first-run-1",
   "source": "#include <cstdio>\nint main() { std::puts(\"hello\"); }",
   "graph": {"version": 1, "directed": false, "weighted": false, "nodes": [], "edges": []}}'
 # → {"id":"…"}
-curl -s localhost:8080/runs/<id> -H "Authorization: Dev alice"
+curl -s localhost:8090/runs/<id> -H "Authorization: Dev alice"
 ```
 
 ## When something fails

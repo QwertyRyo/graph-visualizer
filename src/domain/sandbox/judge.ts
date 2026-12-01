@@ -24,20 +24,23 @@ export type PhaseLimits = {
   wallSeconds: number;
 };
 
-// starting points; tighten them from the peaks the worker records (results.peak_kb)
+// Sized for graph programs, not general computing: a graph has at most 100 vertices, and the
+// recorded peaks (results.peak_kb, cpu_ms) are ~2 MB and <300 ms for C++, ~25 MB for Java.
+// The CPU limit is whole seconds because that's what nsjail's rlimit takes.
 export const JUDGE_LIMITS: Record<JudgeLanguage, { compile: PhaseLimits; run: PhaseLimits }> = {
   cpp: {
     compile: { memoryMb: 768, cpuSeconds: 10, wallSeconds: 15 },
-    run: { memoryMb: 256, cpuSeconds: 2, wallSeconds: 5 },
+    run: { memoryMb: 64, cpuSeconds: 1, wallSeconds: 2 },
   },
   java: {
     compile: { memoryMb: 768, cpuSeconds: 10, wallSeconds: 15 },
-    run: { memoryMb: 512, cpuSeconds: 2, wallSeconds: 5 },
+    run: { memoryMb: 192, cpuSeconds: 1, wallSeconds: 2 },
   },
 };
 
-// -Xmx for user programs; the rest of the 512 MB is the JVM's own memory
-export const JAVA_HEAP_MB = 256;
+// -Xmx for user programs; the rest of the 192 MB is the JVM's own memory, so a full heap ends in
+// Java's OutOfMemoryError (with a stack trace) before the cgroup steps in
+export const JAVA_HEAP_MB = 128;
 // processes and threads together, per compile or run
 export const MAX_PROCESSES = 64;
 // the browser's parseOutput stops at the same size
