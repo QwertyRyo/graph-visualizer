@@ -3,7 +3,7 @@ import { connectAuthEmulator, getAuth } from 'firebase/auth'
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore'
 import { firebaseConfig } from './firebaseConfig'
 
-const app = initializeApp(
+export const app = initializeApp(
   import.meta.env.DEV
     ? { ...firebaseConfig, projectId: 'demo-graph-visualizer' }
     : firebaseConfig,

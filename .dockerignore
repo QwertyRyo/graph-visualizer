@@ -1,0 +1,11 @@
+# The judge images build from the repository root but only need package*.json, src/ and services/.
+**/node_modules
+**/dist
+.git
+.firebase
+spikes
+tests
+test-results
+playwright-report
+public
+*.log
