@@ -1,0 +1,32 @@
+#!/bin/sh
+# Refuses a push if any commit being pushed has attribution in its message or adds it to a file.
+# This catches what the commit hooks missed: commits made with --no-verify, before the hooks
+# were set up, or rewritten by a rebase or amend.
+
+. "$(git rev-parse --show-toplevel)/.githooks/lib/attribution.sh"
+
+remote=$1
+found=""
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # a deleted branch pushes no commits
+  case $local_sha in *[!0]*) ;; *) continue ;; esac
+
+  case $remote_sha in
+    *[!0]*) commits=$(git rev-list "$remote_sha..$local_sha") ;;
+    # a new branch: only the commits the remote doesn't have yet
+    *) commits=$(git rev-list "$local_sha" --not --remotes="$remote") ;;
+  esac
+
+  for commit in $commits; do
+    short=$(git rev-parse --short "$commit")
+    in_message=$(git log -1 --format=%B "$commit" | attribution_matches)
+    [ -z "$in_message" ] || found="$found$(printf '%s\n' "$in_message" | sed "s/^/$short message line /")
+"
+    in_files=$(git show --format= --no-color --no-ext-diff -U0 "$commit" -- . "$ATTRIBUTION_EXCLUDE" | attribution_in_diff)
+    [ -z "$in_files" ] || found="$found$(printf '%s\n' "$in_files" | sed "s/^/$short /")
+"
+  done
+done
+
+[ -z "$found" ] || attribution_fail "Push refused: these commits contain attribution." "$(printf '%s' "$found" | sed '/^$/d')"

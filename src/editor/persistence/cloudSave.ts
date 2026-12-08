@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { openAuthDialog, useAuthDialog } from "../../auth/authDialogStore";
 import { useAuth } from "../../data/auth";
-import { createGraph, GraphNotFoundError, GraphTooLargeError, saveGraph } from "../../data/graphs";
+import { createGraph, GraphNotFoundError, GraphTooLargeError, isOffline, OFFLINE_MESSAGE, saveGraph } from "../../data/graphs";
 import { showAlert } from "../dialog/alertStore";
 import { useEditorStore } from "../store";
 
@@ -9,7 +9,6 @@ export const useSaveStatus = create<{ saving: boolean }>(() => ({ saving: false 
 
 let pending = false;
 
-// signing in from a Save click finishes that save; closing the dialog drops it
 useAuth.subscribe((s, prev) => {
   if (s.user && !prev.user && pending) {
     pending = false;
@@ -20,8 +19,11 @@ useAuthDialog.subscribe((s) => {
   if (s.mode === null) pending = false;
 });
 
-// updates the graph being edited, or creates it the first time
 export async function saveToCloud(): Promise<void> {
+  if (isOffline()) {
+    showAlert("Couldn't save", OFFLINE_MESSAGE);
+    return;
+  }
   const user = useAuth.getState().user;
   if (!user) {
     openAuthDialog("signIn");

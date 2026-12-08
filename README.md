@@ -1,4 +1,4 @@
-# Work in Progress Graph Visualizer
+# Graph Visualizer
 
 **Try it:** https://graph-visualizer-197db.web.app
 

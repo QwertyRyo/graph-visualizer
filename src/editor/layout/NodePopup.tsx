@@ -37,7 +37,7 @@ export function NodePopup() {
       <ColorRow current={node.color} />
 
       <button type="button" title="Delete vertex (Delete)" onClick={deleteSelection} className={dangerButton}>
-        Delete vertex
+        DELETE VERTEX
       </button>
       </div>
     </section>

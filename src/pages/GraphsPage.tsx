@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { openAuthDialog } from "../auth/authDialogStore";
 import { useAuth } from "../data/auth";
 import trashUrl from "../assets/trash.png";
-import { deleteGraph, GraphNotFoundError, listGraphs, loadGraph, type GraphSummary } from "../data/graphs";
+import { deleteGraph, GraphNotFoundError, isOffline, listGraphs, loadGraph, OFFLINE_MESSAGE, type GraphSummary } from "../data/graphs";
 import { showAlert, showConfirm } from "../editor/dialog/alertStore";
 import { forgetInEditor, writeDraft } from "../editor/persistence/draft";
 import { floatingCard, primaryButton } from "../editor/layout/styles";
@@ -35,6 +35,7 @@ export function GraphsPage() {
   const shown = list && list.uid === uid ? list : null;
 
   async function open(id: string) {
+    if (isOffline()) return showAlert("Couldn't open graph", OFFLINE_MESSAGE);
     setBusy({ id, label: "Loading…" });
     try {
       const graph = await loadGraph(id);
@@ -55,6 +56,7 @@ export function GraphsPage() {
     showConfirm("Load this graph?", "It will overwrite your current canvas.", "Load", () => void open(id));
 
   async function remove(graph: GraphSummary) {
+    if (isOffline()) return showAlert("Couldn't delete graph", OFFLINE_MESSAGE);
     setBusy({ id: graph.id, label: "Deleting…" });
     try {
       await deleteGraph(graph.id);

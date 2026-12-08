@@ -1,0 +1,8 @@
+#!/bin/sh
+# Refuses a commit whose staged changes add AI attribution to a file.
+# Only added lines are checked, so attribution already in a file doesn't block unrelated commits.
+
+. "$(git rev-parse --show-toplevel)/.githooks/lib/attribution.sh"
+
+found=$(git diff --cached --no-color --no-ext-diff -U0 -- . "$ATTRIBUTION_EXCLUDE" | attribution_in_diff)
+[ -z "$found" ] || attribution_fail "Commit refused: staged changes add attribution." "$found"

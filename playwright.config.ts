@@ -1,7 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 5173;
-const RULES_RUN = !!process.env.FIRESTORE_EMULATOR_HOST;
+// test:cloud sets CLOUD_RUN; both scripts run inside firebase emulators:exec, which sets FIRESTORE_EMULATOR_HOST
+const CLOUD_RUN = !!process.env.CLOUD_RUN;
+// the cloud run always starts its own server on its own port, so it never tests a dev server left running from another checkout
+const PORT = CLOUD_RUN ? 5183 : 5173;
+// the rules tests wipe Firestore before every test, so they never share an emulator run with the cloud tests
+const RULES_RUN = !!process.env.FIRESTORE_EMULATOR_HOST && !CLOUD_RUN;
 
 export default defineConfig({
   testDir: "tests",
@@ -17,12 +21,14 @@ export default defineConfig({
     { name: "unit", testDir: "tests/unit", retries: 0 },
     ...(RULES_RUN ? [{ name: "rules", testDir: "tests/rules", retries: 0 }] : []),
     { name: "e2e", testDir: "tests/e2e", use: { ...devices["Desktop Chrome"] } },
+    // the dev server talks to the Auth and Firestore emulators, so these only run under test:cloud
+    ...(CLOUD_RUN ? [{ name: "cloud", testDir: "tests/cloud", use: { ...devices["Desktop Chrome"] } }] : []),
   ],
   webServer: RULES_RUN
     ? undefined
     : {
         command: `npm run dev -- --port ${PORT} --strictPort`,
         url: `http://localhost:${PORT}`,
-        reuseExistingServer: !process.env.CI,
+        reuseExistingServer: !process.env.CI && !CLOUD_RUN,
       },
 });

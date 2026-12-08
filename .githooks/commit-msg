@@ -1,0 +1,18 @@
+#!/bin/sh
+# Refuses a commit message with AI attribution, such as a "Co-Authored-By: Claude" trailer
+# or a "Generated with Claude Code" footer.
+
+. "$(git rev-parse --show-toplevel)/.githooks/lib/attribution.sh"
+
+# every line counts, # lines too: `git commit -m` keeps them in the message.
+# The one exception is the staged diff that `git commit -v` shows below its scissors line,
+# which git cuts off. git only cuts it in the editor, where it adds the notice matched here,
+# so a scissors line typed into -m or -F text (which git keeps) is still checked.
+found=$(awk '
+  cut { exit }
+  $0 == "# ------------------------ >8 ------------------------" { held = $0; next }
+  held != "" { if ($0 == "# Do not modify or remove the line above.") { cut = 1; next } print held; held = "" }
+  { print }
+  END { if (held != "" && !cut) print held }
+' "$1" | attribution_matches)
+[ -z "$found" ] || attribution_fail "Commit refused: the message contains attribution." "$found"

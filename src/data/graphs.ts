@@ -23,6 +23,13 @@ export const MAX_DATA_LENGTH = 900_000;
 export type GraphSummary = { id: string; title: string; updatedAt: Date | null };
 export type SavedGraph = GraphSummary & { doc: GraphDoc };
 
+export const OFFLINE_MESSAGE = "online connection required";
+
+// offline, Firestore queues writes and waits instead of failing, so callers refuse up front
+export function isOffline(): boolean {
+  return !navigator.onLine;
+}
+
 export class GraphTooLargeError extends Error {
   constructor() {
     super("This graph is too large to save.");

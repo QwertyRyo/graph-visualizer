@@ -12,7 +12,8 @@
     "test": "playwright test",
     "test:e2e": "playwright test --project=e2e",
     "test:unit": "playwright test --project=unit",
-    "test:rules": "firebase emulators:exec --project demo-graph-visualizer --only firestore \"playwright test --project=rules\""
+    "test:rules": "firebase emulators:exec --project demo-graph-visualizer --only firestore \"playwright test --project=rules\"",
+    "test:cloud": "firebase emulators:exec --project demo-graph-visualizer --only auth,firestore \"CLOUD_RUN=1 playwright test --project=cloud\""
   },
   "dependencies": {
     "@formkit/auto-animate": "0.10.0",

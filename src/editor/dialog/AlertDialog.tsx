@@ -26,7 +26,7 @@ export function AlertDialog() {
       className="m-auto w-80 max-w-[calc(100vw-2rem)] border border-ink bg-white p-0 shadow-[6px_6px_0_0_var(--color-ink)] backdrop:bg-slate-900/40"
     >
       <div className="bg-ink px-3 py-1.5 font-mono text-xs font-bold tracking-widest text-accent-bright uppercase">
-        {"// "}Notice
+        Notice
       </div>
       <div className="p-5">
         <h2 id="alert-title" className="text-base font-semibold text-slate-900">
